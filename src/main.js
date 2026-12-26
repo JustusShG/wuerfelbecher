@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
@@ -40,10 +39,10 @@ scene.environmentIntensity = 0.38;
 
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 120);
 const sun = new THREE.DirectionalLight('#fff0dc', 2.7);
-sun.position.set(-5, 11, 3.5);
+sun.position.set(-9, 20, 6.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 9, bottom: -9, near: 1, far: 30 });
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 9, bottom: -9, near: 1, far: 45 });
 sun.shadow.radius = 4;
 sun.shadow.normalBias = 0.03;
 scene.add(sun);
@@ -107,8 +106,12 @@ scene.add(table);
 
 /* ---------- Becher ---------- */
 const CUP_H = 3.1, R0 = 1.18, R1 = 1.42;
-const cup = new THREE.Group();
+const cup = new THREE.Group(); // Ursprung = Bechermitte
+const K = 1.55, H = CUP_H * K;
 {
+  const body = new THREE.Group();
+  body.scale.setScalar(K); body.position.y = -H / 2;
+  cup.add(body);
   const [lc, lb] = leather();
   const mat = new THREE.MeshPhysicalMaterial({
     map: tex(lc, 5, 2), bumpMap: tex(lb, 5, 2, false), bumpScale: 2.2,
@@ -124,7 +127,7 @@ const cup = new THREE.Group();
   const add = (geo, m) => {
     const o = new THREE.Mesh(geo, m);
     o.castShadow = o.receiveShadow = true;
-    cup.add(o);
+    body.add(o);
     return o;
   };
   add(new THREE.LatheGeometry([v(R0 - 0.06, 0), v(R0, 0.06), v(rAt(CUP_H), CUP_H)], 80), mat);
@@ -159,7 +162,7 @@ const cup = new THREE.Group();
   const st = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.022, 0.085, 3, 6), thread, list.length);
   list.forEach((mm, i) => st.setMatrixAt(i, mm));
   st.castShadow = true;
-  cup.add(st);
+  body.add(st);
 }
 scene.add(cup);
 
@@ -202,111 +205,20 @@ function topValue(q) {
 }
 
 /* ---------- Kamera ---------- */
-const area = { x: 2.55, z0: -1.55, z1: 3.6 };
 function resize() {
   const w = innerWidth, h = innerHeight, asp = w / h;
   renderer.setSize(w, h, false);
   camera.aspect = asp;
   const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const dist = Math.max(3.55 / (t * asp) + 1.6, 6.3 / t);
+  const dist = Math.max(3.6 / (t * asp) + 1.6, 6.6 / t);
   const dir = new THREE.Vector3(0, 1.28, 1).normalize();
-  const target = new THREE.Vector3(0, 0, asp < 0.8 ? -0.55 : 0.1);
+  const target = new THREE.Vector3(0, 0, asp < 0.8 ? -1.1 : -1.6);
   camera.position.copy(target).addScaledVector(dir, dist);
   camera.lookAt(target);
   camera.updateProjectionMatrix();
   draw();
 }
 const draw = () => renderer.render(scene, camera);
-
-/* ---------- Physik ----------
-   Der Flug wird vorausberechnet. Die Physik bestimmt nur, WIE die Würfel
-   rollen. WELCHE Zahl oben liegt, steht vorher durch wurf() fest: Die
-   Augen werden passend auf den Würfel gedreht, solange er im Becher ist. */
-const TILT = 1.92;
-const cupDir = new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT));
-const POUR = { p: new THREE.Vector3(0, 3.1, -1.7).addScaledVector(cupDir, -CUP_H), rx: TILT, rz: 0 };
-const REST = { p: new THREE.Vector3(0, 0, -3.35), rx: 0, rz: 0 };
-const HOLD = { p: new THREE.Vector3(0, 1.0, -2.7), rx: 0.12, rz: 0 };
-const SLOTS = [[-0.4, 2.45, 0.1], [0.4, 2.2, -0.15], [0, 1.6, 0.3], [-0.33, 0.95, -0.2], [0.33, 0.8, 0.2]];
-
-function poseCup(a, b, t) {
-  const k = smooth(t);
-  cup.position.lerpVectors(a.p, b.p, k);
-  cup.rotation.set(a.rx + (b.rx - a.rx) * k, 0, a.rz + (b.rz - a.rz) * k);
-}
-function newSim() {
-  const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -34, 0) });
-  world.solver.iterations = 14;
-  world.defaultContactMaterial.friction = 0.22;
-  world.defaultContactMaterial.restitution = 0.34;
-  const plane = (x, y, z, ex, ey) => {
-    const b = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-    b.position.set(x, y, z); b.quaternion.setFromEuler(ex, ey, 0); world.addBody(b);
-  };
-  plane(0, 0, 0, -Math.PI / 2, 0);
-  plane(-area.x - 0.1, 0, 0, 0, Math.PI / 2);
-  plane(area.x + 0.1, 0, 0, 0, -Math.PI / 2);
-  plane(0, 0, area.z1 + 0.1, 0, Math.PI);
-  const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), TILT);
-  const start = [], hits = [];
-  let step = 0;
-  const bodies = SLOTS.map((s, i) => {
-    const lq = new THREE.Quaternion().random(), lp = new THREE.Vector3(...s);
-    start.push({ p: lp, q: lq });
-    const p = lp.clone().applyQuaternion(rot).add(POUR.p), q = rot.clone().multiply(lq);
-    const b = new CANNON.Body({ mass: 1, shape: new CANNON.Box(new CANNON.Vec3(HALF, HALF, HALF)), linearDamping: 0.12, angularDamping: 0.16 });
-    b.position.set(p.x, p.y, p.z); b.quaternion.set(q.x, q.y, q.z, q.w);
-    // Im Becher rutscht der Würfel nur längs; ab der Öffnung fliegt er frei
-    b.speed = rnd(8.5, 11);
-    b.axial = lp.y;
-    b.side = rnd(-3.4, 3.4) + s[0] * 4;
-    b.inside = true;
-    b.collisionResponse = false;
-    b.addEventListener('collide', (e) => {
-      const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
-      if (v > 1.2 && !b.inside && !e.body.inside) hits.push({ t: step / 120, v, dice: e.body.mass > 0 });
-    });
-    world.addBody(b);
-    return b;
-  });
-  const frames = [];
-  let calm = 0;
-  return {
-    start, hits, frames,
-    // liefert 'ok', 'bad' oder null (rechnet noch)
-    advance(n) {
-      while (n--) {
-        if (step % 2 === 0) frames.push(bodies.map((b) => [b.position.x, b.position.y, b.position.z, b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w]));
-        bodies.forEach((b) => {
-          if (!b.inside) return;
-          if (b.axial > CUP_H - 0.1) {
-            b.inside = false;
-            b.collisionResponse = true;
-            b.velocity.set(b.side, cupDir.y * b.speed, cupDir.z * b.speed);
-            b.angularVelocity.set(rnd(2, 14), rnd(-8, 8), rnd(-9, 9));
-            return;
-          }
-          b.axial += b.speed / 120;
-          b.velocity.set(0, cupDir.y * b.speed + 34 / 120, cupDir.z * b.speed - world.gravity.z / 120);
-          b.angularVelocity.set(3, 0, 0);
-        });
-        world.gravity.z = step < 85 ? 11 : 0; // Schwung nach vorn aus dem Becher
-        world.step(1 / 120); step++;
-        calm = bodies.every((b) => b.velocity.length() < 0.12 && b.angularVelocity.length() < 0.15) ? calm + 1 : 0;
-        if (calm > 10) {
-          const flat = bodies.every((b) => {
-            const q = new THREE.Quaternion(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
-            return topValue(q).dot > 0.998 && Math.abs(b.position.y - HALF) < 0.04
-              && b.position.z > area.z0 && Math.abs(b.position.x) < area.x && b.position.z < area.z1;
-          });
-          return flat ? 'ok' : 'bad';
-        }
-        if (step > 480) return 'bad';
-      }
-      return null;
-    },
-  };
-}
 
 /* ---------- Klang ---------- */
 let ac = null, noise = null, sound = true;
@@ -332,170 +244,210 @@ function knock(freq, vol, len) {
 }
 const buzz = (p) => { try { navigator.vibrate?.(p); } catch { /* nicht unterstützt */ } };
 
-/* ---------- Ablauf ---------- */
-let busy = false;
+/* ---------- Haltungen des Bechers ---------- */
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const DOWN = { p: V(0, H / 2, 0), rx: -Math.PI };                  // steht verdeckt
+const OPEN = { p: V(0, H / 2 + 3, -4.7), rx: -Math.PI - 0.3 };     // hochgehalten, gibt alle Würfel frei
+const HOLD = { p: V(0, H / 2 + 1.1, -0.6), rx: 0.2 };              // beim Schütteln
+
+/* Fünfeck: Nachbarn liegen immer weiter auseinander als ihre Diagonale –
+   die Würfel überdecken sich nie und passen immer unter den Becher. */
+function layout(values) {
+  const turn = rnd(0, Math.PI * 2);
+  return values.map((n, i) => {
+    const a = turn + (i / N) * Math.PI * 2, q = new THREE.Quaternion().setFromAxisAngle(UP, rnd(0, Math.PI * 2));
+    return {
+      p: V(Math.cos(a) * 1.22, HALF, Math.sin(a) * 1.22),
+      q: q.multiply(new THREE.Quaternion().setFromUnitVectors(axisOf(n), UP)),
+    };
+  });
+}
+const toLocal = (o) => {
+  const inv = cup.quaternion.clone().invert();
+  return { p: o.p.clone().sub(cup.position).applyQuaternion(inv), q: inv.clone().multiply(o.q) };
+};
+function attach(loc) {
+  dice.forEach((d, i) => {
+    d.position.copy(loc[i].p).applyQuaternion(cup.quaternion).add(cup.position);
+    d.quaternion.copy(cup.quaternion).multiply(loc[i].q);
+  });
+}
+
+/* ---------- Ablauf ----------
+   down: Becher steht (lift 0–1 = hochgehalten) · shake: in der Hand · slam: wird umgestülpt */
+let mode = 'down', lift = 0, lifted = false, tMode = 0, wantSlam = false;
+let values = Array.from({ length: N }, wurf), counted = false;
+let loc = [], from = [], goal = [];
+const hand = { x: 0, y: 0, cx: 0, cy: 0, energy: 0 };
+const wob = dice.map((_, i) => [rnd(0, 6), rnd(0, 6), rnd(13, 19), i]);
+let phase = 0, rattleIn = 0, flip = { p: DOWN.p, rx: DOWN.rx, rz: 0 };
 const stats = [0, 0, 0, 0, 0, 0];
 
-function loop(fn) {
-  return new Promise((done) => {
-    let t0 = null, last = 0;
-    const tick = (now) => {
-      if (t0 === null) { t0 = now; last = now; }
-      const more = fn((now - t0) / 1000, Math.min(0.05, (now - last) / 1000));
-      last = now;
-      draw();
-      if (more === false) done(); else requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
+function place(list) {
+  list.forEach((o, i) => { dice[i].position.copy(o.p); dice[i].quaternion.copy(o.q); });
+}
+function startShake() {
+  if (mode !== 'down') return;
+  lifted = false; showResult(false);
+  flip = { p: cup.position.clone(), rx: cup.rotation.x, rz: 0 };
+  from = dice.map((d) => toLocal({ p: d.position, q: d.quaternion }));
+  loc = from.map((o) => ({ p: o.p.clone(), q: o.q.clone() }));
+  lift = 0; mode = 'shake'; tMode = 0; wantSlam = false; hand.energy = 1;
+  hint('Loslassen zum Umstülpen');
+  run();
+}
+function startSlam() {
+  // Hier fällt die Entscheidung: fünf unabhängige Zufallszahlen
+  values = Array.from({ length: N }, wurf); counted = false;
+  mode = 'slam'; tMode = 0;
+  flip = { p: cup.position.clone(), rx: cup.rotation.x, rz: cup.rotation.z };
+  from = loc.map((o) => ({ p: o.p.clone(), q: o.q.clone() }));
+  const target = layout(values);
+  const inv = new THREE.Quaternion().setFromEuler(new THREE.Euler(DOWN.rx, 0, 0)).invert();
+  goal = target.map((o) => ({ p: o.p.clone().sub(DOWN.p).applyQuaternion(inv), q: inv.clone().multiply(o.q) }));
+}
+function setLift(on) {
+  if (on === lifted || (on && mode !== 'down')) return;
+  lifted = on;
+  if (on) { knock(520, 0.2, 0.06); hint('Loslassen zum Zudecken'); } else hint();
+  showResult(on);
+  run();
 }
 
-async function roll() {
-  if (busy) return;
-  busy = true;
-  audioOn();
-  $('roll').disabled = true;
-  $('roll').textContent = 'Würfelt …';
-  $('sum').classList.add('off');
-
-  const result = Array.from({ length: N }, wurf);
-  let sim = newSim(), ready = false;
-  const compute = (n) => {
-    if (ready) return;
-    const s = sim.advance(n);
-    if (s === 'ok') ready = true; else if (s === 'bad') sim = newSim();
-  };
-
-  if (reduced) while (!ready) compute(200);
-  else {
-    // 1. Würfel springen in den Becher
-    const from = dice.map((d) => ({ p: d.position.clone(), q: d.quaternion.clone() }));
-    const spin = dice.map(() => new THREE.Quaternion().random());
-    const inCup = SLOTS.map((s) => new THREE.Vector3(...s));
-    let popped = 0;
-    await loop((t) => {
-      compute(30);
-      let n = 0;
-      dice.forEach((d, i) => {
-        const k = clamp01((t - i * 0.055) / 0.36);
-        const goal = inCup[i].clone().add(REST.p).setY(inCup[i].y * 0.75);
-        const e = smooth(k);
-        d.position.lerpVectors(from[i].p, goal, e);
-        d.position.y += Math.sin(Math.PI * Math.pow(k, 0.85)) * 3.1;
-        d.quaternion.slerpQuaternions(from[i].q, spin[i], e);
-        if (k >= 1) n++;
-      });
-      if (n > popped) { popped = n; knock(620, 0.5, 0.07); }
-      return n < N;
-    });
-
-    // 2. Schütteln – läuft, bis der Flug fertig berechnet ist
-    const at = dice.map((d) => d.position.clone().sub(cup.position));
-    const wob = dice.map(() => [rnd(0, 6), rnd(0, 6), rnd(13, 19)]);
-    let nextRattle = 0;
-    const local = dice.map((_, i) => ({ p: at[i].clone(), q: spin[i].clone() }));
-    const attach = () => {
-      cup.updateMatrixWorld();
-      dice.forEach((d, i) => {
-        d.position.copy(local[i].p).applyMatrix4(cup.matrixWorld);
-        d.quaternion.copy(cup.quaternion).multiply(local[i].q);
-      });
-    };
-    buzz([30, 40, 30, 40, 30, 40, 30, 40, 30]);
-    await loop((t, dt) => {
-      compute(60);
-      poseCup(REST, HOLD, t / 0.2);
-      const amp = smooth(t / 0.2);
-      cup.position.x += Math.sin(t * 31) * 0.27 * amp;
-      cup.position.y += Math.abs(Math.sin(t * 23)) * 0.42 * amp;
-      cup.rotation.z += Math.sin(t * 31 + 0.7) * 0.2 * amp;
-      cup.rotation.x += Math.cos(t * 26) * 0.1 * amp;
-      dice.forEach((_, i) => {
-        const [a, b, f] = wob[i];
-        local[i].p.set(Math.sin(t * f + a) * 0.45, 0.85 + (i % 3) * 0.5 + Math.abs(Math.sin(t * f * 0.8 + b)) * 0.35, Math.cos(t * f * 0.9 + b) * 0.45);
-        local[i].q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(dt * f, dt * (9 + i), dt * 6)));
-      });
-      if (t > nextRattle) { nextRattle = t + rnd(0.035, 0.075); knock(rnd(420, 980), rnd(0.25, 0.6), 0.06); }
-      attach();
-      return !(t > 0.85 && ready);
-    });
-
-    // 3. Kippen
-    const a = { p: cup.position.clone(), rx: cup.rotation.x, rz: cup.rotation.z };
-    const l0 = local.map((l) => ({ p: l.p.clone(), q: l.q.clone() }));
-    const goalQ = fixes(sim, result).map((f, i) => sim.start[i].q.clone().multiply(f));
-    await loop((t) => {
-      const k = clamp01(t / 0.2), e = k * k;
-      cup.position.lerpVectors(a.p, POUR.p, e);
-      cup.rotation.set(a.rx + (POUR.rx - a.rx) * e, 0, a.rz * (1 - e));
-      local.forEach((l, i) => {
-        l.p.lerpVectors(l0[i].p, sim.start[i].p, e);
-        l.q.slerpQuaternions(l0[i].q, goalQ[i], e);
-      });
-      attach();
-      return k < 1;
-    });
+function frame(dt) {
+  tMode += dt;
+  if (mode === 'down') {
+    const to = lifted ? 1 : 0, before = lift;
+    lift = reduced ? to : lift + (to - lift) * (1 - Math.exp(-dt * 15));
+    if (Math.abs(to - lift) < 0.002) lift = to;
+    if (!to && before > 0.04 && lift <= 0.04) thud(0.5);
+    cup.position.set(0, DOWN.p.y + (OPEN.p.y - DOWN.p.y) * Math.sqrt(lift), OPEN.p.z * lift);
+    cup.rotation.set(DOWN.rx + (OPEN.rx - DOWN.rx) * lift, 0, 0);
+    return lift !== to;
   }
-
-  // 4. Rollen
-  const fix = fixes(sim, result), frames = sim.frames, end = (frames.length - 1) / 60;
-  const hits = sim.hits.slice().sort((x, y) => x.t - y.t);
-  let h = 0;
-  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
-  const show = (t) => {
-    const f = Math.min(frames.length - 1, t * 60), i0 = Math.floor(f), i1 = Math.min(frames.length - 1, i0 + 1), k = f - i0;
-    dice.forEach((d, i) => {
-      const A = frames[i0][i], B = frames[i1][i];
-      d.position.set(A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k, A[2] + (B[2] - A[2]) * k);
-      qa.set(A[3], A[4], A[5], A[6]); qb.set(B[3], B[4], B[5], B[6]);
-      d.quaternion.slerpQuaternions(qa, qb, k).multiply(fix[i]);
+  if (mode === 'shake') {
+    const k = smooth(tMode / 0.3), ease = 1 - Math.exp(-dt * 22);
+    const vx = (hand.x - hand.cx) * ease, vy = (hand.y - hand.cy) * ease;
+    hand.cx += vx; hand.cy += vy;
+    const speed = Math.hypot(vx, vy) / Math.max(dt, 0.004);
+    hand.energy = Math.max(hand.energy * Math.exp(-dt * 5), Math.min(1, speed / 9));
+    const E = Math.max(hand.energy, k < 1 ? 0.6 : 0);
+    cup.position.lerpVectors(flip.p, HOLD.p, k);
+    cup.position.x += hand.cx * k; cup.position.y += hand.cy * k + Math.sin(k * Math.PI) * 0.9;
+    cup.rotation.set(flip.rx + (HOLD.rx - flip.rx) * k + vy * 0.5, 0, Math.max(-0.5, Math.min(0.5, -vx * 1.1)));
+    phase += dt * E;
+    dice.forEach((_, i) => {
+      const [a, b, f] = wob[i], low = -H / 2 + 0.95 + (i % 3) * 0.72;
+      const p = V(Math.sin(phase * f + a) * 0.72, low + Math.abs(Math.sin(phase * f * 0.8 + b)) * 0.75 * E, Math.cos(phase * f * 0.9 + b) * 0.72);
+      loc[i].p.lerpVectors(from[i].p, p, k);
+      loc[i].q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(dt * f * E, dt * (9 + i) * E, dt * 6 * E)));
     });
-  };
-  if (reduced) { show(end); draw(); }
-  else {
-    const total = Math.max(end, 1);
-    await loop((t) => {
-      show(t);
-      if (t > 0.36) poseCup(POUR, REST, (t - 0.36) / 0.6);
-      let burst = 0;
-      while (h < hits.length && hits[h].t <= t) {
-        const x = hits[h++];
-        if (burst++ < 3) knock(x.dice ? 2100 : 330, Math.min(0.9, x.v * (x.dice ? 0.06 : 0.09)), x.dice ? 0.045 : 0.085);
-      }
-      if (burst) buzz(12);
-      return t < total;
-    });
+    attach(loc);
+    rattleIn -= dt * E;
+    if (rattleIn < 0 && E > 0.12) { rattleIn = rnd(0.03, 0.07); knock(rnd(420, 980), rnd(0.2, 0.6) * E, 0.06); buzz(8); }
+    if (wantSlam && tMode > 0.45) startSlam();
+    return true;
   }
+  // slam: Öffnung dreht vom Betrachter weg, damit niemand vorher etwas sieht
+  const k = clamp01(tMode / 0.3), e = k * k * (2.2 - 1.2 * k);
+  cup.position.lerpVectors(flip.p, DOWN.p, e);
+  cup.position.y += Math.sin(k * Math.PI) * 1.5;
+  cup.rotation.set(flip.rx + (DOWN.rx - flip.rx) * e, 0, flip.rz * (1 - e));
+  loc.forEach((l, i) => { l.p.lerpVectors(from[i].p, goal[i].p, e); l.q.slerpQuaternions(from[i].q, goal[i].q, e); });
+  attach(loc);
+  if (k < 1) return true;
+  mode = 'down'; lift = 0; lifted = false;
+  hand.x = hand.y = hand.cx = hand.cy = 0;
+  thud(1); hint();
+  gesture();           // Finger schon wieder oben?
+  return lifted;
+}
+function thud(v) { knock(170, v, 0.16); knock(420, v * 0.7, 0.08); buzz(v > 0.8 ? 35 : 12); }
 
-  // Angezeigt wird, was wirklich oben liegt
-  const seen = dice.map((d) => topValue(d.quaternion).value);
-  seen.forEach((n) => stats[n - 1]++);
-  const sum = seen.reduce((x, y) => x + y, 0);
-  $('sumval').textContent = sum;
-  $('hint').hidden = true;
-  $('sum').hidden = false;
-  $('sum').classList.remove('off');
-  $('live').textContent = `${seen.join(', ')}. Summe ${sum}.`;
-  $('roll').textContent = 'Würfeln';
-  $('roll').disabled = false;
-  busy = false;
-  window.__last = { result, seen };
+let running = false, last = 0;
+function run() {
+  if (running) return;
+  running = true; last = 0;
+  const tick = (now) => {
+    const dt = last ? Math.min(0.04, (now - last) / 1000) : 0.016;
+    last = now;
+    const more = frame(dt);
+    draw();
+    if (more) requestAnimationFrame(tick); else running = false;
+  };
+  requestAnimationFrame(tick);
 }
 
-// Dreht die gewürfelte Zahl auf die Seite, die am Ende oben liegt
-function fixes(sim, result) {
-  return sim.frames[sim.frames.length - 1].map((B, i) => {
-    const q = new THREE.Quaternion(B[3], B[4], B[5], B[6]);
-    return new THREE.Quaternion().setFromUnitVectors(axisOf(result[i]), topValue(q).axis);
-  });
+/* ---------- Anzeige ---------- */
+function hint(t) {
+  document.body.classList.toggle('hand', !!t); // Becher in der Hand: Knöpfe oben ausblenden
+  $('hint').innerHTML = t || '<b>Hin und her wischen</b> zum Schütteln<br><b>Hochwischen und halten</b> zum Ansehen';
+}
+function showResult(on) {
+  $('res').classList.toggle('off', !on);
+  if (!on) return;
+  // Gezählt wird, was wirklich oben liegt
+  const c = [0, 0, 0, 0, 0, 0];
+  dice.forEach((d) => c[topValue(d.quaternion).value - 1]++);
+  const groups = c.map((n, i) => [n, i + 1]).filter((g) => g[0]).sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  $('res').innerHTML = groups.map(([n, z]) => `<span>${n}× <b>${z}</b></span>`).join('');
+  $('live').textContent = groups.map(([n, z]) => `${n} mal die ${z}`).join(', ');
+  if (!counted) { counted = true; c.forEach((n, i) => { stats[i] += n; }); }
 }
 
 /* ---------- Bedienung ---------- */
-$('roll').addEventListener('click', roll);
-canvas.addEventListener('click', roll);
-addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !$('fair').open && e.target.tagName !== 'BUTTON') { e.preventDefault(); roll(); }
+let ptr = null;
+// hoch = ansehen, jede andere Richtung = schütteln
+function gesture() {
+  if (!ptr) return;
+  const dx = ptr.x - ptr.x0, dy = ptr.y - ptr.y0;
+  if (!ptr.kind && mode === 'down' && Math.hypot(dx, dy) > 14) {
+    ptr.kind = dy < 0 && -dy > Math.abs(dx) * 0.8 ? 'lift' : 'shake';
+    if (ptr.kind === 'shake') { ptr.x0 = ptr.x; ptr.y0 = ptr.y; startShake(); }
+  }
+  if (ptr.kind === 'lift') setLift(true);
+  if (ptr.kind === 'shake') {
+    const u = 7.2 / Math.min(innerWidth, 520);
+    hand.x = Math.max(-1.05, Math.min(1.05, (ptr.x - ptr.x0) * u));
+    hand.y = Math.max(-0.7, Math.min(1.6, (ptr.y0 - ptr.y) * u));
+  }
+}
+function release() {
+  if (!ptr) return;
+  const k = ptr.kind; ptr = null;
+  if (k === 'lift') setLift(false);
+  if (k === 'shake') wantSlam = true;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (ptr || e.button) return;
+  audioOn();
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* egal */ }
+  ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, kind: null };
 });
+canvas.addEventListener('pointermove', (e) => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  ptr.x = e.clientX; ptr.y = e.clientY; gesture();
+});
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (ptr && e.pointerId === ptr.id) release(); });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+
+// Tastatur: Leertaste halten = schütteln, Pfeil hoch halten = ansehen
+let keyTimer = 0;
+addEventListener('keydown', (e) => {
+  if ($('fair').open || e.repeat) return;
+  if (e.code === 'ArrowUp') { audioOn(); setLift(true); }
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && mode === 'down') {
+    e.preventDefault(); audioOn(); startShake();
+    keyTimer = setInterval(() => { hand.x = hand.x > 0 ? -1 : 1; }, 110);
+  }
+});
+addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowUp') setLift(false);
+  if (e.code === 'Space' && keyTimer) { clearInterval(keyTimer); keyTimer = 0; wantSlam = true; }
+});
+
 $('snd').addEventListener('click', () => {
   sound = !sound;
   $('snd').setAttribute('aria-pressed', sound);
@@ -503,17 +455,21 @@ $('snd').addEventListener('click', () => {
   audioOn();
 });
 
-// Handy schütteln
-let shakeOn = false, lastShake = 0, shakes = 0;
+// Handy schütteln: Becher folgt, solange geschüttelt wird
+let shakeOn = false, lastShake = 0, shakes = 0, calm = 0;
 function onMotion(e) {
   const a = e.accelerationIncludingGravity;
-  if (!a || a.x === null) return;
+  if (!a || a.x === null || ptr || $('fair').open) return;
+  if (Math.abs(Math.hypot(a.x, a.y, a.z) - 9.8) < 8) return;
   const now = Date.now();
-  if (Math.abs(Math.hypot(a.x, a.y, a.z) - 9.8) > 11) {
-    shakes = now - lastShake < 600 ? shakes + 1 : 1;
-    lastShake = now;
-    if (shakes >= 3 && !$('fair').open) { shakes = 0; roll(); }
-  }
+  shakes = now - lastShake < 500 ? shakes + 1 : 1;
+  lastShake = now;
+  if (shakes < 3) return;
+  startShake();
+  if (mode !== 'shake') return;
+  hand.x = hand.x > 0 ? -1.1 : 1.1; hand.y = rnd(0, 0.9);
+  clearTimeout(calm);
+  calm = setTimeout(() => { wantSlam = true; shakes = 0; }, 420);
 }
 if (window.DeviceMotionEvent && matchMedia('(pointer: coarse)').matches) $('shake').hidden = false;
 $('shake').addEventListener('click', async () => {
@@ -525,7 +481,7 @@ $('shake').addEventListener('click', async () => {
   } else removeEventListener('devicemotion', onMotion);
   shakeOn = !shakeOn;
   $('shake').setAttribute('aria-pressed', shakeOn);
-  $('shake').textContent = shakeOn ? 'Schütteln an' : 'Schütteln aus';
+  $('shake').textContent = shakeOn ? 'Handy schütteln an' : 'Handy schütteln aus';
 });
 
 // Fairness
@@ -548,11 +504,9 @@ $('test').addEventListener('click', () => {
 });
 
 /* ---------- Start ---------- */
-poseCup(REST, REST, 0);
-[[-1.55, 0.2, 0.3], [0.05, -0.3, -0.25], [1.6, 0.35, 0.5], [-0.8, 1.9, -0.4], [0.95, 2.0, 0.15]].forEach(([x, z, yaw], i) => {
-  dice[i].position.set(x, HALF, z);
-  dice[i].quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
-    .multiply(new THREE.Quaternion().setFromUnitVectors(axisOf(i + 1), AXES[2]));
-});
+place(layout(values));
+frame(0);
+hint();
 addEventListener('resize', resize);
 resize();
+window.__test = () => ({ mode, lift, values, seen: dice.map((d) => topValue(d.quaternion).value), dice: dice.map((d) => d.position.toArray()) });
